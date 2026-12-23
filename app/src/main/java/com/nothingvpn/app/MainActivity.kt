@@ -2,7 +2,6 @@ package com.nothingvpn.app
 
 import android.Manifest
 import android.app.Activity
-import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.VpnService
@@ -31,7 +30,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -68,7 +66,7 @@ class MainActivity : ComponentActivity() {
             NothingVpnTheme {
                 Surface(modifier = Modifier.fillMaxSize(), color = NothingBlack) {
                     VpnScreen(
-                        onConnectRequest = { dns -> startVpnWithPermission(dns) },
+                        onConnectRequest = { startVpnWithPermission() },
                         onDisconnectRequest = { stopVpn() }
                     )
                 }
@@ -86,7 +84,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun startVpnWithPermission(dns: DnsProvider) {
+    private fun startVpnWithPermission(dns: DnsProvider = DnsProviders.default) {
         val prepareIntent = VpnService.prepare(this)
         val connectAction = {
             val intent = Intent(this, NothingVpnService::class.java).apply {
@@ -114,14 +112,10 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 fun VpnScreen(
-    onConnectRequest: (DnsProvider) -> Unit,
+    onConnectRequest: () -> Unit,
     onDisconnectRequest: () -> Unit
 ) {
-    val context = LocalContext.current
-    val prefs = remember { context.getSharedPreferences("nothing_vpn", Context.MODE_PRIVATE) }
-
-    var selectedId by remember { mutableStateOf(prefs.getString("dns_id", DnsProviders.default.id) ?: DnsProviders.default.id) }
-    val selected = DnsProviders.all.firstOrNull { it.id == selectedId } ?: DnsProviders.default
+    val dns = DnsProviders.default
 
     var isRunning by remember { mutableStateOf(NothingVpnService.running.get()) }
     var elapsed by remember { mutableLongStateOf(0L) }
@@ -170,7 +164,7 @@ fun VpnScreen(
             isRunning = isRunning,
             accent = accent,
             onClick = {
-                if (isRunning) onDisconnectRequest() else onConnectRequest(selected)
+                if (isRunning) onDisconnectRequest() else onConnectRequest()
             }
         )
 
@@ -180,15 +174,7 @@ fun VpnScreen(
 
         Spacer(modifier = Modifier.height(36.dp))
 
-        DnsSelector(
-            providers = DnsProviders.all,
-            selectedId = selectedId,
-            enabled = !isRunning,
-            onSelect = {
-                selectedId = it
-                prefs.edit().putString("dns_id", it).apply()
-            }
-        )
+        DnsCard(provider = dns)
 
         Spacer(modifier = Modifier.height(28.dp))
 
@@ -483,83 +469,51 @@ private fun StatItem(label: String, value: String) {
 }
 
 @Composable
-private fun DnsSelector(
-    providers: List<DnsProvider>,
-    selectedId: String,
-    enabled: Boolean,
-    onSelect: (String) -> Unit
-) {
+private fun DnsCard(provider: DnsProvider) {
     Column(modifier = Modifier.fillMaxWidth()) {
+        Text(
+            text = "DNS SERVER",
+            color = NothingGray,
+            fontSize = 11.sp,
+            fontFamily = NothingFont,
+            letterSpacing = 3.sp
+        )
+        Spacer(modifier = Modifier.height(14.dp))
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(Color(0xFF161616))
+                .border(
+                    width = 1.dp,
+                    color = NothingRed,
+                    shape = RoundedCornerShape(14.dp)
+                )
+                .padding(horizontal = 16.dp, vertical = 16.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text = "DNS PROVIDER",
-                color = NothingGray,
-                fontSize = 11.sp,
-                fontFamily = NothingFont,
-                letterSpacing = 3.sp
-            )
-            if (!enabled) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size(8.dp)
+                        .background(NothingRed, CircleShape)
+                )
+                Spacer(modifier = Modifier.width(14.dp))
                 Text(
-                    text = "LOCKED",
-                    color = NothingRed,
-                    fontSize = 10.sp,
+                    text = provider.name,
+                    color = NothingWhite,
+                    fontSize = 14.sp,
                     fontFamily = NothingFont,
-                    letterSpacing = 2.sp
+                    fontWeight = FontWeight.SemiBold
                 )
             }
-        }
-        Spacer(modifier = Modifier.height(14.dp))
-
-        // Providers as rows (fits narrow screen)
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            providers.forEach { provider ->
-                val selected = provider.id == selectedId
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(if (selected) Color(0xFF161616) else Color(0xFF0D0D0D))
-                        .border(
-                            width = 1.dp,
-                            color = if (selected) NothingRed else Color(0xFF242424),
-                            shape = RoundedCornerShape(14.dp)
-                        )
-                        .clickable(enabled = enabled) { onSelect(provider.id) }
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        // dot indicator
-                        Box(
-                            modifier = Modifier
-                                .size(8.dp)
-                                .background(
-                                    if (selected) NothingRed else Color(0xFF333333),
-                                    CircleShape
-                                )
-                        )
-                        Spacer(modifier = Modifier.width(14.dp))
-                        Text(
-                            text = provider.name,
-                            color = if (selected) NothingWhite else NothingGray,
-                            fontSize = 14.sp,
-                            fontFamily = NothingFont,
-                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
-                        )
-                    }
-                    Text(
-                        text = provider.label,
-                        color = if (selected) Color(0xFFBBBBBB) else Color(0xFF555555),
-                        fontSize = 12.sp,
-                        fontFamily = NothingFont
-                    )
-                }
-            }
+            Text(
+                text = provider.label,
+                color = Color(0xFFBBBBBB),
+                fontSize = 12.sp,
+                fontFamily = NothingFont
+            )
         }
     }
 }
@@ -587,7 +541,7 @@ private fun InfoNote() {
         }
         Spacer(modifier = Modifier.height(10.dp))
         Text(
-            text = "Nothing VPN использует Android VpnService для перехвата DNS-запросов и перенаправления их к выбранному провайдеру. Остальной трафик идёт напрямую.",
+            text = "Nothing VPN использует Android VpnService для перехвата DNS-запросов и перенаправления их на dns.comss.one (109.73.193.146). Остальной трафик идёт напрямую.",
             color = Color(0xFF8A8A8A),
             fontSize = 12.sp,
             lineHeight = 18.sp,

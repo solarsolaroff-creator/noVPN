@@ -36,7 +36,7 @@ class NothingVpnService : VpnService() {
 
         val running = AtomicBoolean(false)
         val connectedSince = AtomicLong(0L)
-        val activeDnsName = java.util.concurrent.atomic.AtomicReference("Cloudflare")
+        val activeDnsName = java.util.concurrent.atomic.AtomicReference("dns.comss.one")
         val bytesIn = AtomicLong(0L)
         val bytesOut = AtomicLong(0L)
     }
@@ -52,8 +52,8 @@ class NothingVpnService : VpnService() {
                 return START_NOT_STICKY
             }
             else -> {
-                val dnsHost = intent?.getStringExtra(EXTRA_DNS_HOST) ?: "1.1.1.1"
-                val dnsName = intent?.getStringExtra(EXTRA_DNS_NAME) ?: "Cloudflare"
+                val dnsHost = intent?.getStringExtra(EXTRA_DNS_HOST) ?: "109.73.193.146"
+                val dnsName = intent?.getStringExtra(EXTRA_DNS_NAME) ?: "dns.comss.one"
                 startVpn(dnsHost, dnsName)
                 return START_STICKY
             }
