@@ -210,7 +210,7 @@ private fun Header() {
                 text = "NOTHING",
                 color = NothingGray,
                 fontSize = 12.sp,
-                fontFamily = FontFamily.Monospace,
+                fontFamily = NothingFont,
                 letterSpacing = 4.sp,
                 fontWeight = FontWeight.Medium
             )
@@ -220,7 +220,7 @@ private fun Header() {
                     text = "VPN",
                     color = NothingWhite,
                     fontSize = 34.sp,
-                    fontFamily = FontFamily.Monospace,
+                    fontFamily = NothingFont,
                     fontWeight = FontWeight.Bold,
                     letterSpacing = 2.sp
                 )
@@ -273,7 +273,7 @@ private fun StatusBlock(isRunning: Boolean, accent: Color, activeName: String) {
             text = if (isRunning) "PROTECTED" else "NOT PROTECTED",
             color = if (isRunning) NothingWhite else NothingGray,
             fontSize = 14.sp,
-            fontFamily = FontFamily.Monospace,
+            fontFamily = NothingFont,
             letterSpacing = 6.sp,
             fontWeight = FontWeight.Medium
         )
@@ -289,7 +289,7 @@ private fun StatusBlock(isRunning: Boolean, accent: Color, activeName: String) {
                 text = if (isRunning) "DNS via $activeName" else "Tap to connect",
                 color = NothingGray,
                 fontSize = 13.sp,
-                fontFamily = FontFamily.Monospace,
+                fontFamily = NothingFont,
                 letterSpacing = 1.sp
             )
         }
@@ -387,7 +387,7 @@ private fun PowerButton(isRunning: Boolean, accent: Color, onClick: () -> Unit) 
                     text = if (isRunning) "ON" else "OFF",
                     color = if (isRunning) NothingWhite else NothingGray,
                     fontSize = 16.sp,
-                    fontFamily = FontFamily.Monospace,
+                    fontFamily = NothingFont,
                     fontWeight = FontWeight.Bold,
                     letterSpacing = 4.sp
                 )
@@ -430,7 +430,7 @@ private fun TimerAndStats(isRunning: Boolean, elapsed: Long, bytesIn: Long, byte
             text = formatElapsed(elapsed),
             color = if (isRunning) NothingWhite else Color(0xFF444444),
             fontSize = 28.sp,
-            fontFamily = FontFamily.Monospace,
+            fontFamily = NothingFont,
             fontWeight = FontWeight.Light,
             letterSpacing = 4.sp
         )
@@ -439,7 +439,7 @@ private fun TimerAndStats(isRunning: Boolean, elapsed: Long, bytesIn: Long, byte
             text = "CONNECTION TIME",
             color = NothingGray,
             fontSize = 10.sp,
-            fontFamily = FontFamily.Monospace,
+            fontFamily = NothingFont,
             letterSpacing = 3.sp
         )
 
@@ -468,7 +468,7 @@ private fun StatItem(label: String, value: String) {
             text = value,
             color = NothingWhite,
             fontSize = 16.sp,
-            fontFamily = FontFamily.Monospace,
+            fontFamily = NothingFont,
             fontWeight = FontWeight.Medium
         )
         Spacer(modifier = Modifier.height(4.dp))
@@ -476,7 +476,7 @@ private fun StatItem(label: String, value: String) {
             text = label,
             color = NothingGray,
             fontSize = 10.sp,
-            fontFamily = FontFamily.Monospace,
+            fontFamily = NothingFont,
             letterSpacing = 3.sp
         )
     }
@@ -499,7 +499,7 @@ private fun DnsSelector(
                 text = "DNS PROVIDER",
                 color = NothingGray,
                 fontSize = 11.sp,
-                fontFamily = FontFamily.Monospace,
+                fontFamily = NothingFont,
                 letterSpacing = 3.sp
             )
             if (!enabled) {
@@ -507,7 +507,7 @@ private fun DnsSelector(
                     text = "LOCKED",
                     color = NothingRed,
                     fontSize = 10.sp,
-                    fontFamily = FontFamily.Monospace,
+                    fontFamily = NothingFont,
                     letterSpacing = 2.sp
                 )
             }
@@ -548,7 +548,7 @@ private fun DnsSelector(
                             text = provider.name,
                             color = if (selected) NothingWhite else NothingGray,
                             fontSize = 14.sp,
-                            fontFamily = FontFamily.Monospace,
+                            fontFamily = NothingFont,
                             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
                         )
                     }
@@ -556,7 +556,7 @@ private fun DnsSelector(
                         text = provider.label,
                         color = if (selected) Color(0xFFBBBBBB) else Color(0xFF555555),
                         fontSize = 12.sp,
-                        fontFamily = FontFamily.Monospace
+                        fontFamily = NothingFont
                     )
                 }
             }
@@ -578,20 +578,20 @@ private fun InfoNote() {
             Box(modifier = Modifier.size(6.dp).background(NothingRed, CircleShape))
             Spacer(modifier = Modifier.width(10.dp))
             Text(
-                text = "HOW IT WORKS",
+                text = "КАК ЭТО РАБОТАЕТ",
                 color = NothingGray,
                 fontSize = 10.sp,
-                fontFamily = FontFamily.Monospace,
+                fontFamily = NothingFont,
                 letterSpacing = 3.sp
             )
         }
         Spacer(modifier = Modifier.height(10.dp))
         Text(
-            text = "Nothing VPN uses Android VpnService to capture DNS queries locally and forward them to your chosen provider. This protects DNS resolution without routing all your traffic through a remote server.",
+            text = "Nothing VPN использует Android VpnService для перехвата DNS-запросов и перенаправления их к выбранному провайдеру. Остальной трафик идёт напрямую.",
             color = Color(0xFF8A8A8A),
             fontSize = 12.sp,
             lineHeight = 18.sp,
-            fontFamily = FontFamily.Monospace
+            fontFamily = NothingFont
         )
     }
 }

@@ -37,3 +37,10 @@ gradle assembleDebug
 - `app/src/main/java/com/nothingvpn/app/MainActivity.kt` — UI (Compose, Nothing-стиль).
 - `app/src/main/java/com/nothingvpn/app/ui/Theme.kt` — тема/цвета.
 - `app/src/main/java/com/nothingvpn/app/DnsProvider.kt` — список DNS-провайдеров.
+
+## Шрифт
+
+Используется **Nothing Font 1** авторства Dmitriy Sychiov (sychoff) с FontStruct:
+https://fontstruct.com/fontstructions/show/2146737
+
+Лицензия: SIL Open Font License 1.1. Файлы `license.txt` и `readme.txt` включены в `app/src/main/assets/`.
