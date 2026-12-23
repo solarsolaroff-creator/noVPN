@@ -32,7 +32,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -84,13 +84,14 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun startVpnWithPermission(dns: DnsProvider = DnsProviders.default) {
+    private fun startVpnWithPermission(mode: String) {
         val prepareIntent = VpnService.prepare(this)
         val connectAction = {
             val intent = Intent(this, NothingVpnService::class.java).apply {
                 action = NothingVpnService.ACTION_CONNECT
-                putExtra(NothingVpnService.EXTRA_DNS_HOST, dns.host)
-                putExtra(NothingVpnService.EXTRA_DNS_NAME, dns.name)
+                putExtra(NothingVpnService.EXTRA_MODE, mode)
+                putExtra(NothingVpnService.EXTRA_DNS_HOST, DnsProviders.default.host)
+                putExtra(NothingVpnService.EXTRA_DNS_NAME, DnsProviders.default.name)
             }
             ContextCompat.startForegroundService(this, intent)
         }
@@ -112,22 +113,29 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 fun VpnScreen(
-    onConnectRequest: () -> Unit,
+    onConnectRequest: (String) -> Unit,
     onDisconnectRequest: () -> Unit
 ) {
     val dns = DnsProviders.default
+    val context = LocalContext.current
+    val prefs = remember { context.getSharedPreferences("nothing_vpn", android.content.Context.MODE_PRIVATE) }
+    var mode by remember {
+        mutableStateOf(prefs.getString("vpn_mode", NothingVpnService.MODE_BYEDPI) ?: NothingVpnService.MODE_BYEDPI)
+    }
 
     var isRunning by remember { mutableStateOf(NothingVpnService.running.get()) }
     var elapsed by remember { mutableLongStateOf(0L) }
     var bytesIn by remember { mutableLongStateOf(0L) }
     var bytesOut by remember { mutableLongStateOf(0L) }
     var activeName by remember { mutableStateOf(NothingVpnService.activeDnsName.get()) }
+    var activeMode by remember { mutableStateOf(NothingVpnService.activeMode.get()) }
 
     // Poll service state (simple & reliable without binding)
     LaunchedEffect(Unit) {
         while (true) {
             isRunning = NothingVpnService.running.get()
             activeName = NothingVpnService.activeDnsName.get()
+            activeMode = NothingVpnService.activeMode.get()
             bytesIn = NothingVpnService.bytesIn.get()
             bytesOut = NothingVpnService.bytesOut.get()
             val since = NothingVpnService.connectedSince.get()
@@ -156,7 +164,7 @@ fun VpnScreen(
 
         Spacer(modifier = Modifier.height(28.dp))
 
-        StatusBlock(isRunning = isRunning, accent = accent, activeName = activeName)
+        StatusBlock(isRunning = isRunning, accent = accent, activeName = activeName, activeMode = activeMode)
 
         Spacer(modifier = Modifier.height(28.dp))
 
@@ -164,7 +172,7 @@ fun VpnScreen(
             isRunning = isRunning,
             accent = accent,
             onClick = {
-                if (isRunning) onDisconnectRequest() else onConnectRequest()
+                if (isRunning) onDisconnectRequest() else onConnectRequest(mode)
             }
         )
 
@@ -173,6 +181,17 @@ fun VpnScreen(
         TimerAndStats(isRunning = isRunning, elapsed = elapsed, bytesIn = bytesIn, bytesOut = bytesOut)
 
         Spacer(modifier = Modifier.height(36.dp))
+
+        ModeSelector(
+            selectedMode = mode,
+            enabled = !isRunning,
+            onSelect = {
+                mode = it
+                prefs.edit().putString("vpn_mode", it).apply()
+            }
+        )
+
+        Spacer(modifier = Modifier.height(28.dp))
 
         DnsCard(provider = dns)
 
@@ -253,7 +272,7 @@ private fun DotMatrixLogo(size: Dp) {
 }
 
 @Composable
-private fun StatusBlock(isRunning: Boolean, accent: Color, activeName: String) {
+private fun StatusBlock(isRunning: Boolean, accent: Color, activeName: String, activeMode: String) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Text(
             text = if (isRunning) "PROTECTED" else "NOT PROTECTED",
@@ -272,7 +291,10 @@ private fun StatusBlock(isRunning: Boolean, accent: Color, activeName: String) {
             )
             Spacer(modifier = Modifier.width(10.dp))
             Text(
-                text = if (isRunning) "DNS via $activeName" else "Tap to connect",
+                text = if (isRunning) {
+                    val tag = if (activeMode == NothingVpnService.MODE_BYEDPI) "ByeDPI" else "DNS"
+                    "$tag via $activeName"
+                } else "Tap to connect",
                 color = NothingGray,
                 fontSize = 13.sp,
                 fontFamily = NothingFont,
@@ -469,6 +491,91 @@ private fun StatItem(label: String, value: String) {
 }
 
 @Composable
+private fun ModeSelector(
+    selectedMode: String,
+    enabled: Boolean,
+    onSelect: (String) -> Unit
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Text(
+            text = "РЕЖИМ",
+            color = NothingGray,
+            fontSize = 11.sp,
+            fontFamily = NothingFont,
+            letterSpacing = 3.sp
+        )
+        Spacer(modifier = Modifier.height(14.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            ModeCard(
+                title = "DNS",
+                subtitle = "только DNS",
+                selected = selectedMode == NothingVpnService.MODE_DNS,
+                enabled = enabled,
+                modifier = Modifier.weight(1f),
+                onClick = { onSelect(NothingVpnService.MODE_DNS) }
+            )
+            ModeCard(
+                title = "BYE DPI",
+                subtitle = "YouTube + сайты",
+                selected = selectedMode == NothingVpnService.MODE_BYEDPI,
+                enabled = enabled,
+                modifier = Modifier.weight(1f),
+                onClick = { onSelect(NothingVpnService.MODE_BYEDPI) }
+            )
+        }
+    }
+}
+
+@Composable
+private fun ModeCard(
+    title: String,
+    subtitle: String,
+    selected: Boolean,
+    enabled: Boolean,
+    modifier: Modifier,
+    onClick: () -> Unit
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(if (selected) Color(0xFF161616) else Color(0xFF0D0D0D))
+            .border(
+                width = 1.dp,
+                color = if (selected) NothingRed else Color(0xFF242424),
+                shape = RoundedCornerShape(14.dp)
+            )
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 16.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                modifier = Modifier
+                    .size(7.dp)
+                    .background(if (selected) NothingRed else Color(0xFF333333), CircleShape)
+            )
+            Spacer(modifier = Modifier.width(9.dp))
+            Text(
+                text = title,
+                color = if (selected) NothingWhite else NothingGray,
+                fontSize = 14.sp,
+                fontFamily = NothingFont,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+            )
+        }
+        Spacer(modifier = Modifier.height(8.dp))
+        Text(
+            text = subtitle,
+            color = if (selected) Color(0xFFAAAAAA) else Color(0xFF555555),
+            fontSize = 11.sp,
+            fontFamily = NothingFont
+        )
+    }
+}
+
+@Composable
 private fun DnsCard(provider: DnsProvider) {
     Column(modifier = Modifier.fillMaxWidth()) {
         Text(
@@ -541,7 +648,7 @@ private fun InfoNote() {
         }
         Spacer(modifier = Modifier.height(10.dp))
         Text(
-            text = "Nothing VPN использует Android VpnService для перехвата DNS-запросов и перенаправления их на dns.comss.one (109.73.193.146). Остальной трафик идёт напрямую.",
+            text = "Режим DNS защищает запросы через dns.comss.one (109.73.193.146). Режим BYE DPI дополнительно обходит DPI для YouTube и зарубежных сайтов (стратегия ByeDPI, локально без удалённого сервера).",
             color = Color(0xFF8A8A8A),
             fontSize = 12.sp,
             lineHeight = 18.sp,
