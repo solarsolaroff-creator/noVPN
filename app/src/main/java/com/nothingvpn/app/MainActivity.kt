@@ -66,7 +66,7 @@ class MainActivity : ComponentActivity() {
             NothingVpnTheme {
                 Surface(modifier = Modifier.fillMaxSize(), color = NothingBlack) {
                     VpnScreen(
-                        onConnectRequest = { startVpnWithPermission() },
+                        onConnectRequest = { mode -> startVpnWithPermission(mode) },
                         onDisconnectRequest = { stopVpn() }
                     )
                 }
