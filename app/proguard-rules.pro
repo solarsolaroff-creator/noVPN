@@ -1,0 +1,2 @@
+-keep class com.nothingvpn.app.** { *; }
+-dontwarn kotlinx.**

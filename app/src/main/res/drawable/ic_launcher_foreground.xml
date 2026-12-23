@@ -1,0 +1,32 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- outer ring -->
+    <path
+        android:pathData="M54,24 A30,30 0 1,1 53.99,24 Z"
+        android:strokeWidth="2.5"
+        android:strokeColor="#FFFFFF"
+        android:fillColor="#00000000"/>
+    <!-- inner ring -->
+    <path
+        android:pathData="M54,34 A20,20 0 1,1 53.99,34 Z"
+        android:strokeWidth="1.5"
+        android:strokeColor="#D71921"
+        android:fillColor="#00000000"/>
+    <!-- dot matrix N / shield center -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M47,45 h3 v3 h-3 z M47,50 h3 v3 h-3 z M47,55 h3 v3 h-3 z M47,60 h3 v3 h-3 z"/>
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M51.5,48 h3 v3 h-3 z M54.5,53 h3 v3 h-3 z"/>
+    <path
+        android:fillColor="#D71921"
+        android:pathData="M58,45 h3 v3 h-3 z M58,50 h3 v3 h-3 z M58,55 h3 v3 h-3 z M58,60 h3 v3 h-3 z"/>
+    <!-- top dot accent -->
+    <path
+        android:fillColor="#D71921"
+        android:pathData="M52.5,28 h3 v3 h-3 z"/>
+</vector>
