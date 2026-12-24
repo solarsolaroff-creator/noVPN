@@ -112,7 +112,7 @@ class NothingVpnService : VpnService() {
                 stopOnce.set(false)
                 lastError.set(null)
                 createChannel()
-                startForegroundCompat(buildNotification(dnsName, false, mode))
+                startForegroundCompat(buildNotification(DNS_NAME, false, mode))
                 publishStatus()
                 // Native startup must never block the main thread
                 Thread({
