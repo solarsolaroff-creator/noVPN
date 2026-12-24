@@ -108,8 +108,6 @@ class NothingVpnService : VpnService() {
             }
             else -> {
                 val mode = intent?.getStringExtra(EXTRA_MODE) ?: MODE_DNS
-                val dnsHost = intent?.getStringExtra(EXTRA_DNS_HOST) ?: DNS_UPSTREAM
-                val dnsName = intent?.getStringExtra(EXTRA_DNS_NAME) ?: DNS_NAME
                 stopping.set(false)
                 stopOnce.set(false)
                 lastError.set(null)
@@ -119,7 +117,7 @@ class NothingVpnService : VpnService() {
                 // Native startup must never block the main thread
                 Thread({
                     try {
-                        startVpn(mode, dnsHost, dnsName)
+                        startVpn(mode)
                     } catch (t: Throwable) {
                         stopVpn(t.message ?: "Ошибка подключения")
                     }
@@ -129,17 +127,19 @@ class NothingVpnService : VpnService() {
         }
     }
 
-    private fun startVpn(mode: String, dnsHost: String, dnsName: String) {
+    private fun startVpn(mode: String) {
+        val dnsName = DNS_NAME
         if (running.get()) {
             stopOnce.set(false)
             stopVpnInternal(clearError = true, killProcess = false)
             stopping.set(false)
             stopOnce.set(false)
         }
+        val dnsIp = DnsResolver.resolveWorkingIp()
         val ok = if (mode == MODE_YOUTUBE || mode == MODE_TELEGRAM) {
-            startDpi(mode, dnsHost)
+            startDpi(mode, dnsIp)
         } else {
-            startDnsTunnel(dnsHost, dnsName)
+            startDnsTunnel(dnsIp, dnsName)
         }
         if (ok && !stopping.get()) {
             startForegroundCompat(buildNotification(dnsName, true, mode))
