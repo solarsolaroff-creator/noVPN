@@ -1,5 +1,6 @@
 package com.nothingvpn.app
 
+import android.content.Context
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.Inet4Address
@@ -25,8 +26,17 @@ object DnsProviders {
 object DnsResolver {
     private const val HOST = "dns.comss.one"
     private const val LEGACY_IP = "109.73.193.146"
+    private const val PREFS = "nothing_vpn"
+    private const val KEY_LAST_IP = "last_dns_ip"
 
-    fun resolveWorkingIp(): String {
+    fun resolveWorkingIp(context: Context? = null): String {
+        val prefs = try {
+            context?.applicationContext?.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        } catch (_: Exception) {
+            null
+        }
+        val cached = try { prefs?.getString(KEY_LAST_IP, null) } catch (_: Exception) { null }
+
         val resolved = try {
             InetAddress.getAllByName(HOST)
                 .filterIsInstance<Inet4Address>()
@@ -36,16 +46,21 @@ object DnsResolver {
         } catch (_: Exception) {
             emptyList()
         }
-        val candidates = (resolved + LEGACY_IP).distinct()
+        val candidates = (listOfNotNull(cached) + resolved + LEGACY_IP).distinct()
         for (ip in candidates) {
-            if (respondsToDns(ip)) return ip
+            if (respondsToDns(ip)) {
+                try { prefs?.edit()?.putString(KEY_LAST_IP, ip)?.apply() } catch (_: Exception) {}
+                return ip
+            }
         }
-        return resolved.firstOrNull() ?: LEGACY_IP
+        val fallback = resolved.firstOrNull() ?: cached ?: LEGACY_IP
+        return fallback
     }
 
     private fun respondsToDns(ip: String): Boolean {
         return try {
-            val query = buildQuery("youtube.com")
+            val tid = Random.nextInt(0, 65536)
+            val query = buildQuery("youtube.com", tid)
             val socket = DatagramSocket()
             try {
                 socket.soTimeout = 1500
@@ -53,7 +68,14 @@ object DnsResolver {
                 val buf = ByteArray(512)
                 val response = DatagramPacket(buf, buf.size)
                 socket.receive(response)
-                response.length >= 12 && (response.data[3].toInt() and 0x0F) > 0
+                val len = response.length
+                if (len < 12) return false
+                val rid = ((buf[0].toInt() and 0xFF) shl 8) or (buf[1].toInt() and 0xFF)
+                val flags = ((buf[2].toInt() and 0xFF) shl 8) or (buf[3].toInt() and 0xFF)
+                val rcode = flags and 0x0F
+                val ancount = ((buf[6].toInt() and 0xFF) shl 8) or (buf[7].toInt() and 0xFF)
+                // Valid answer: matching ID, response flag, NOERROR and at least one record
+                rid == tid && (flags and 0x8000) != 0 && rcode == 0 && ancount > 0
             } finally {
                 socket.close()
             }
@@ -62,9 +84,8 @@ object DnsResolver {
         }
     }
 
-    private fun buildQuery(host: String): ByteArray {
+    private fun buildQuery(host: String, tid: Int): ByteArray {
         val out = ByteArrayOutputStreamCompat()
-        val tid = Random.nextInt(0, 65536)
         out.writeShort(tid)
         out.writeShort(0x0100) // standard query, recursion desired
         out.writeShort(1)      // questions

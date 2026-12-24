@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ServiceInfo
+import android.net.TrafficStats
 import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
@@ -75,6 +76,8 @@ class NothingVpnService : VpnService() {
     private var tunnelThread: Thread? = null
     private var byeDpiProxy: ByeDpiProxy? = null
     private var nativeUsed = false
+    private var lastTotalRx = -1L
+    private var lastTotalTx = -1L
     private val stopping = AtomicBoolean(false)
     private val stopOnce = AtomicBoolean(false)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -135,7 +138,7 @@ class NothingVpnService : VpnService() {
             stopping.set(false)
             stopOnce.set(false)
         }
-        val dnsIp = DnsResolver.resolveWorkingIp()
+        val dnsIp = DnsResolver.resolveWorkingIp(this)
         val ok = if (mode == MODE_YOUTUBE || mode == MODE_TELEGRAM) {
             startDpi(mode, dnsIp)
         } else {
@@ -147,6 +150,7 @@ class NothingVpnService : VpnService() {
             heartbeatJob = scope.launch {
                 while (isActive && running.get()) {
                     delay(1000)
+                    updateDpiStats()
                     publishStatus()
                 }
             }
@@ -259,8 +263,25 @@ class NothingVpnService : VpnService() {
         activeDnsName.set(DNS_NAME)
         bytesIn.set(0)
         bytesOut.set(0)
+        lastTotalRx = TrafficStats.getTotalRxBytes()
+        lastTotalTx = TrafficStats.getTotalTxBytes()
         publishStatus()
         return true
+    }
+
+    private fun updateDpiStats() {
+        val mode = activeMode.get()
+        if (mode != MODE_YOUTUBE && mode != MODE_TELEGRAM) return
+        val rx = TrafficStats.getTotalRxBytes()
+        val tx = TrafficStats.getTotalTxBytes()
+        if (rx != TrafficStats.UNSUPPORTED && lastTotalRx >= 0 && rx >= lastTotalRx) {
+            bytesIn.addAndGet(rx - lastTotalRx)
+            lastTotalRx = rx
+        }
+        if (tx != TrafficStats.UNSUPPORTED && lastTotalTx >= 0 && tx >= lastTotalTx) {
+            bytesOut.addAndGet(tx - lastTotalTx)
+            lastTotalTx = tx
+        }
     }
 
     private fun createDpiTunnel(dnsHost: String): ParcelFileDescriptor {
@@ -269,6 +290,9 @@ class NothingVpnService : VpnService() {
             .setConfigureIntent(configureIntent())
             .addAddress("10.10.10.10", 32)
             .addRoute("0.0.0.0", 0)
+            // Capture IPv6 too, otherwise YouTube leaks IPv6 traffic outside the tunnel
+            .addAddress("fd00::1", 128)
+            .addRoute("::", 0)
             .addDnsServer(dnsHost)
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -593,6 +617,8 @@ class NothingVpnService : VpnService() {
 
         try { vpnInterface?.close() } catch (_: Exception) {}
         vpnInterface = null
+        lastTotalRx = -1L
+        lastTotalTx = -1L
         connectedSince.set(0L)
         bytesIn.set(0)
         bytesOut.set(0)
