@@ -54,3 +54,5 @@ https://fontstruct.com/fontstructions/show/2146737
 ```
 
 Локальный SOCKS5-прокси `ciadpi` (`127.0.0.1:1080`) поднимается нативным `libbyedpi.so`, трафик из TUN переводит на него `libhev-socks5-tunnel.so`. Обе библиотеки (arm64-v8a, armeabi-v7a, x86, x86_64) взяты из релиза ByeByeDPI v1.8.3; лицензии в `app/src/main/assets/native_licenses.txt`.
+
+VPN-сервис и нативные движки изолированы в отдельном процессе `:native`, поэтому сбой нативной библиотеки не роняет интерфейс приложения; состояние передаётся в UI через broadcast и heartbeat.

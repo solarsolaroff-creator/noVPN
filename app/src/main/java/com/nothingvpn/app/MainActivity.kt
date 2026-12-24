@@ -2,7 +2,10 @@ package com.nothingvpn.app
 
 import android.Manifest
 import android.app.Activity
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.net.VpnService
 import android.os.Build
@@ -43,7 +46,72 @@ import kotlinx.coroutines.delay
 import kotlin.math.cos
 import kotlin.math.sin
 
+data class VpnStatus(
+    val running: Boolean = false,
+    val mode: String = NothingVpnService.MODE_DNS,
+    val dns: String = NothingVpnService.DNS_NAME,
+    val error: String? = null,
+    val since: Long = 0L,
+    val bytesIn: Long = 0L,
+    val bytesOut: Long = 0L,
+    val stamp: Long = 0L
+) {
+    companion object {
+        fun fromIntent(intent: Intent): VpnStatus = VpnStatus(
+            running = intent.getBooleanExtra("running", false),
+            mode = intent.getStringExtra("mode") ?: NothingVpnService.MODE_DNS,
+            dns = intent.getStringExtra("dns") ?: NothingVpnService.DNS_NAME,
+            error = intent.getStringExtra("error"),
+            since = intent.getLongExtra("since", 0L),
+            bytesIn = intent.getLongExtra("bytesIn", 0L),
+            bytesOut = intent.getLongExtra("bytesOut", 0L),
+            stamp = intent.getLongExtra("stamp", 0L)
+        )
+
+        fun fromPrefs(context: Context): VpnStatus {
+            val p = context.getSharedPreferences("vpn_status", Context.MODE_PRIVATE)
+            return VpnStatus(
+                running = p.getBoolean("running", false),
+                mode = p.getString("mode", NothingVpnService.MODE_DNS) ?: NothingVpnService.MODE_DNS,
+                dns = p.getString("dns", NothingVpnService.DNS_NAME) ?: NothingVpnService.DNS_NAME,
+                error = p.getString("error", null),
+                since = p.getLong("since", 0L),
+                bytesIn = p.getLong("bytesIn", 0L),
+                bytesOut = p.getLong("bytesOut", 0L),
+                stamp = p.getLong("stamp", 0L)
+            )
+        }
+    }
+}
+
 class MainActivity : ComponentActivity() {
+
+    private lateinit var statusState: MutableState<VpnStatus>
+
+    private val statusReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action == NothingVpnService.ACTION_STATUS) {
+                statusState.value = VpnStatus.fromIntent(intent)
+            }
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        ContextCompat.registerReceiver(
+            this,
+            statusReceiver,
+            IntentFilter(NothingVpnService.ACTION_STATUS),
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
+        // Ask the :native process for its real state (no response means VPN is off)
+        sendBroadcast(Intent(NothingVpnService.ACTION_PING).setPackage(packageName))
+    }
+
+    override fun onStop() {
+        try { unregisterReceiver(statusReceiver) } catch (_: Throwable) {}
+        super.onStop()
+    }
 
     private var pendingConnect: (() -> Unit)? = null
 
@@ -62,11 +130,13 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        statusState = mutableStateOf(VpnStatus.fromPrefs(this))
         requestNotifIfNeeded()
         setContent {
             NothingVpnTheme {
                 Surface(modifier = Modifier.fillMaxSize(), color = NothingBlack) {
                     VpnScreen(
+                        status = statusState,
                         onConnectRequest = { mode -> startVpnWithPermission(mode) },
                         onDisconnectRequest = { stopVpn() }
                     )
@@ -114,38 +184,45 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 fun VpnScreen(
+    status: State<VpnStatus>,
     onConnectRequest: (String) -> Unit,
     onDisconnectRequest: () -> Unit
 ) {
     val dns = DnsProviders.default
     val context = LocalContext.current
-    val prefs = remember { context.getSharedPreferences("nothing_vpn", android.content.Context.MODE_PRIVATE) }
+    val prefs = remember { context.getSharedPreferences("nothing_vpn", Context.MODE_PRIVATE) }
     var mode by remember {
-        mutableStateOf(prefs.getString("vpn_mode", NothingVpnService.MODE_BYEDPI) ?: NothingVpnService.MODE_BYEDPI)
+        mutableStateOf(prefs.getString("vpn_mode", NothingVpnService.MODE_YOUTUBE)
+            ?: NothingVpnService.MODE_YOUTUBE)
     }
 
-    var isRunning by remember { mutableStateOf(NothingVpnService.running.get()) }
-    var elapsed by remember { mutableLongStateOf(0L) }
-    var bytesIn by remember { mutableLongStateOf(0L) }
-    var bytesOut by remember { mutableLongStateOf(0L) }
-    var activeName by remember { mutableStateOf(NothingVpnService.activeDnsName.get()) }
-    var activeMode by remember { mutableStateOf(NothingVpnService.activeMode.get()) }
-    var errorText by remember { mutableStateOf(NothingVpnService.lastError.get()) }
+    val st by status
+    var lastStamp by remember { mutableLongStateOf(st.stamp) }
+    var stale by remember { mutableStateOf(false) }
 
-    // Poll service state (simple & reliable without binding)
+    LaunchedEffect(st.stamp) {
+        if (st.stamp != 0L) {
+            lastStamp = st.stamp
+            stale = false
+        }
+    }
+
+    // Heartbeat from :native every second; if it stops, VPN died
     LaunchedEffect(Unit) {
         while (true) {
-            isRunning = NothingVpnService.running.get()
-            activeName = NothingVpnService.activeDnsName.get()
-            activeMode = NothingVpnService.activeMode.get()
-            errorText = NothingVpnService.lastError.get()
-            bytesIn = NothingVpnService.bytesIn.get()
-            bytesOut = NothingVpnService.bytesOut.get()
-            val since = NothingVpnService.connectedSince.get()
-            elapsed = if (isRunning && since > 0) System.currentTimeMillis() - since else 0L
+            val cur = status.value
+            if (cur.running && lastStamp != 0L &&
+                System.currentTimeMillis() - lastStamp > 3500L
+            ) {
+                stale = true
+            }
             delay(1000)
         }
     }
+
+    val isRunning = st.running && !stale
+    val elapsed = if (isRunning && st.since > 0) System.currentTimeMillis() - st.since else 0L
+    val errorText = st.error ?: if (stale) "Соединение прервано" else null
 
     val accent by animateColorAsState(
         targetValue = if (isRunning) NothingRed else NothingGray,
@@ -167,12 +244,12 @@ fun VpnScreen(
 
         Spacer(modifier = Modifier.height(28.dp))
 
-        StatusBlock(isRunning = isRunning, accent = accent, activeName = activeName, activeMode = activeMode)
+        StatusBlock(isRunning = isRunning, accent = accent, activeName = st.dns, activeMode = st.mode)
 
         if (!isRunning && errorText != null) {
             Spacer(modifier = Modifier.height(12.dp))
             Text(
-                text = errorText ?: "",
+                text = errorText,
                 color = NothingRed,
                 fontSize = 11.sp,
                 fontFamily = NothingFont,
@@ -192,7 +269,7 @@ fun VpnScreen(
 
         Spacer(modifier = Modifier.height(24.dp))
 
-        TimerAndStats(isRunning = isRunning, elapsed = elapsed, bytesIn = bytesIn, bytesOut = bytesOut)
+        TimerAndStats(isRunning = isRunning, elapsed = elapsed, bytesIn = st.bytesIn, bytesOut = st.bytesOut)
 
         Spacer(modifier = Modifier.height(36.dp))
 
@@ -205,9 +282,8 @@ fun VpnScreen(
             }
         )
 
-        Spacer(modifier = Modifier.height(28.dp))
-
-        if (mode != NothingVpnService.MODE_BYEDPI) {
+        if (mode == NothingVpnService.MODE_DNS) {
+            Spacer(modifier = Modifier.height(28.dp))
             DnsCard(provider = dns)
         }
 
@@ -308,7 +384,11 @@ private fun StatusBlock(isRunning: Boolean, accent: Color, activeName: String, a
             Spacer(modifier = Modifier.width(10.dp))
             Text(
                 text = if (isRunning) {
-                    if (activeMode == NothingVpnService.MODE_BYEDPI) "Для YouTube" else "DNS via $activeName"
+                    when (activeMode) {
+                        NothingVpnService.MODE_YOUTUBE -> "Для YouTube"
+                        NothingVpnService.MODE_TELEGRAM -> "Для Telegram"
+                        else -> "DNS via $activeName"
+                    }
                 } else "Tap to connect",
                 color = NothingGray,
                 fontSize = 13.sp,
@@ -535,12 +615,21 @@ private fun ModeSelector(
             ModeCard(
                 title = "ДЛЯ ЮТУБА",
                 subtitle = "YouTube + сайты",
-                selected = selectedMode == NothingVpnService.MODE_BYEDPI,
+                selected = selectedMode == NothingVpnService.MODE_YOUTUBE,
                 enabled = enabled,
                 modifier = Modifier.weight(1f),
-                onClick = { onSelect(NothingVpnService.MODE_BYEDPI) }
+                onClick = { onSelect(NothingVpnService.MODE_YOUTUBE) }
             )
         }
+        Spacer(modifier = Modifier.height(12.dp))
+        ModeCard(
+            title = "ДЛЯ TELEGRAM",
+            subtitle = "Telegram",
+            selected = selectedMode == NothingVpnService.MODE_TELEGRAM,
+            enabled = enabled,
+            modifier = Modifier.fillMaxWidth(),
+            onClick = { onSelect(NothingVpnService.MODE_TELEGRAM) }
+        )
     }
 }
 
@@ -663,7 +752,7 @@ private fun InfoNote() {
         }
         Spacer(modifier = Modifier.height(10.dp))
         Text(
-            text = "Режим DNS защищает запросы через dns.comss.one (109.73.193.146). Режим «Для YouTube» дополнительно обходит блокировки YouTube и зарубежных сайтов локально, без удалённого сервера.",
+            text = "Режим DNS защищает запросы через dns.comss.one (109.73.193.146). Режимы «Для YouTube» и «Для Telegram» обходят блокировки этих сервисов локально, без удалённого сервера.",
             color = Color(0xFF8A8A8A),
             fontSize = 12.sp,
             lineHeight = 18.sp,

@@ -4,12 +4,17 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
+import android.os.Process
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import io.github.romanvht.byedpi.core.ByeDpiProxy
 import io.github.romanvht.byedpi.core.TProxyService
 import kotlinx.coroutines.*
@@ -24,18 +29,27 @@ import java.nio.ByteBuffer
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
+import kotlin.concurrent.thread
 
+/**
+ * Runs in its own process (:native) so a crash of the native engines can never
+ * crash the UI process. State is published via broadcast + SharedPreferences.
+ */
 class NothingVpnService : VpnService() {
 
     companion object {
         const val ACTION_CONNECT = "com.nothingvpn.app.CONNECT"
         const val ACTION_DISCONNECT = "com.nothingvpn.app.DISCONNECT"
+        const val ACTION_PING = "com.nothingvpn.app.PING"
+        const val ACTION_STATUS = "com.nothingvpn.app.STATUS"
+
         const val EXTRA_MODE = "mode"
         const val EXTRA_DNS_HOST = "dns_host"
         const val EXTRA_DNS_NAME = "dns_name"
 
         const val MODE_DNS = "dns"
-        const val MODE_BYEDPI = "byedpi"
+        const val MODE_YOUTUBE = "byedpi"
+        const val MODE_TELEGRAM = "telegram"
 
         const val VPN_ADDRESS = "10.0.0.2"
         const val VPN_DNS = "10.0.0.1"
@@ -56,54 +70,89 @@ class NothingVpnService : VpnService() {
 
     private var vpnInterface: ParcelFileDescriptor? = null
     private var job: Job? = null
+    private var heartbeatJob: Job? = null
     private var proxyThread: Thread? = null
     private var tunnelThread: Thread? = null
     private var byeDpiProxy: ByeDpiProxy? = null
+    private var nativeUsed = false
+    private val stopping = AtomicBoolean(false)
+    private val stopOnce = AtomicBoolean(false)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    private val pingReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            publishStatus()
+        }
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        createChannel()
+        ContextCompat.registerReceiver(
+            this,
+            pingReceiver,
+            IntentFilter(ACTION_PING),
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
+    }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_DISCONNECT -> {
-                stopVpnAsync()
+                Thread({ stopVpn() }, "NothingVPN-Stop").apply { isDaemon = true; start() }
+                return START_NOT_STICKY
+            }
+            ACTION_PING -> {
+                publishStatus()
                 return START_NOT_STICKY
             }
             else -> {
                 val mode = intent?.getStringExtra(EXTRA_MODE) ?: MODE_DNS
                 val dnsHost = intent?.getStringExtra(EXTRA_DNS_HOST) ?: DNS_UPSTREAM
                 val dnsName = intent?.getStringExtra(EXTRA_DNS_NAME) ?: DNS_NAME
-                createChannel()
-                startForegroundCompat(buildNotification("Подключение...", true, mode))
+                stopping.set(false)
+                stopOnce.set(false)
                 lastError.set(null)
-                // All native/VPN work goes off the main thread to avoid ANR/crash
+                createChannel()
+                startForegroundCompat(buildNotification(dnsName, false, mode))
+                publishStatus()
+                // Native startup must never block the main thread
                 Thread({
                     try {
                         startVpn(mode, dnsHost, dnsName)
                     } catch (t: Throwable) {
-                        lastError.set(t.message ?: "Ошибка подключения")
-                        running.set(false)
-                        stopForeground(STOP_FOREGROUND_REMOVE)
-                        stopSelf()
+                        stopVpn(t.message ?: "Ошибка подключения")
                     }
                 }, "NothingVPN-Start").apply { isDaemon = true; start() }
-                return START_STICKY
+                return START_NOT_STICKY
             }
         }
     }
 
     private fun startVpn(mode: String, dnsHost: String, dnsName: String) {
-        if (running.get()) stopVpn(cleanStateOnly = true)
-        val ok = if (mode == MODE_BYEDPI) {
-            startByeDpi(dnsHost)
+        if (running.get()) {
+            stopOnce.set(false)
+            stopVpnInternal(clearError = true, killProcess = false)
+            stopping.set(false)
+            stopOnce.set(false)
+        }
+        val ok = if (mode == MODE_YOUTUBE || mode == MODE_TELEGRAM) {
+            startDpi(mode, dnsHost)
         } else {
             startDnsTunnel(dnsHost, dnsName)
         }
-        if (ok) {
+        if (ok && !stopping.get()) {
             startForegroundCompat(buildNotification(dnsName, true, mode))
-        } else {
-            lastError.set("Не удалось запустить туннель")
-            running.set(false)
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
+            heartbeatJob?.cancel()
+            heartbeatJob = scope.launch {
+                while (isActive && running.get()) {
+                    delay(1000)
+                    publishStatus()
+                }
+            }
+            publishStatus()
+        } else if (!stopping.get()) {
+            stopVpn("Не удалось запустить туннель")
         }
     }
 
@@ -119,13 +168,10 @@ class NothingVpnService : VpnService() {
         }
     }
 
-    private fun stopVpnAsync() {
-        Thread({ stopVpn() }, "NothingVPN-Stop").apply { isDaemon = true; start() }
-    }
-
     private fun startDnsTunnel(dnsHost: String, dnsName: String): Boolean {
         val builder = Builder()
             .setSession("Nothing VPN")
+            .setConfigureIntent(configureIntent())
             .addAddress(VPN_ADDRESS, 24)
             .addDnsServer(VPN_DNS)
             .addRoute(VPN_DNS, 32)
@@ -146,12 +192,16 @@ class NothingVpnService : VpnService() {
         activeDnsName.set(dnsName)
         bytesIn.set(0)
         bytesOut.set(0)
+        publishStatus()
 
         job = scope.launch { runTunnel(fd, dnsHost) }
         return true
     }
 
-    private fun startByeDpi(dnsHost: String): Boolean {
+    private fun startDpi(mode: String, dnsHost: String): Boolean {
+        val cfg = ByeDpiStrategy.configFor(mode)
+        nativeUsed = true
+
         val proxy = try {
             ByeDpiProxy()
         } catch (t: Throwable) {
@@ -159,65 +209,95 @@ class NothingVpnService : VpnService() {
             return false
         }
         byeDpiProxy = proxy
-        proxyThread = Thread({
-            try {
-                proxy.startProxy(ByeDpiStrategy.proxyArgs)
-            } catch (_: Throwable) {
-            }
-        }, "NothingVPN-ByeDPI").apply { start() }
 
-        // Wait for local SOCKS5 proxy to become ready
-        val ready = awaitProxy()
-        if (!ready) {
-            try { proxy.stopProxy() } catch (_: Throwable) {}
+        proxyThread = thread(name = "ByeDPI") {
+            val result = try {
+                proxy.startProxy(cfg.args)
+            } catch (t: Throwable) {
+                lastError.set("Сбой локального прокси: ${t.message}")
+                -1
+            }
+            if (!stopping.get()) {
+                stopVpn("Локальный прокси остановился (код $result)")
+            }
+        }
+
+        if (!awaitProxy(cfg.proxyPort)) {
+            if (!stopping.get()) {
+                lastError.set("Локальный прокси не запустился")
+            }
             return false
         }
 
+        val fd = try {
+            createDpiTunnel(dnsHost)
+        } catch (t: Throwable) {
+            lastError.set("Не удалось создать VPN-туннель: ${t.message}")
+            return false
+        }
+        vpnInterface = fd
+
+        tunnelThread = thread(name = "HEV") {
+            val result = try {
+                TProxyService.startTunnel(cfg.tunnelConfig, fd.fd)
+            } catch (t: Throwable) {
+                lastError.set("Сбой туннеля: ${t.message}")
+                -1
+            }
+            if (!stopping.get()) {
+                stopVpn("Туннель остановился (код $result)")
+            }
+        }
+
+        // Give the tunnel a moment to report an early native failure
+        Thread.sleep(100)
+        if (stopping.get()) return false
+
+        activeMode.set(mode)
+        running.set(true)
+        connectedSince.set(System.currentTimeMillis())
+        activeDnsName.set(DNS_NAME)
+        bytesIn.set(0)
+        bytesOut.set(0)
+        publishStatus()
+        return true
+    }
+
+    private fun createDpiTunnel(dnsHost: String): ParcelFileDescriptor {
         val builder = Builder()
             .setSession("Nothing VPN")
+            .setConfigureIntent(configureIntent())
             .addAddress("10.10.10.10", 32)
             .addRoute("0.0.0.0", 0)
             .addDnsServer(dnsHost)
-            .setMtu(8500)
-            .apply { if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) setMetered(false) }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            builder.setMetered(false)
+        }
 
         try {
             builder.addDisallowedApplication(packageName)
         } catch (_: Exception) {
         }
 
-        val fd = try { builder.establish() } catch (_: Exception) { null }
-        if (fd == null) {
-            try { proxy.stopProxy() } catch (_: Throwable) {}
-            return false
-        }
-        vpnInterface = fd
-
-        tunnelThread = Thread({
-            try {
-                TProxyService.startTunnel(ByeDpiStrategy.TUNNEL_CONFIG.trimIndent(), fd.fd)
-            } catch (_: Throwable) {
-            }
-        }, "NothingVPN-HEV").apply { start() }
-
-        activeMode.set(MODE_BYEDPI)
-        running.set(true)
-        connectedSince.set(System.currentTimeMillis())
-        activeDnsName.set(DNS_NAME)
-        bytesIn.set(0)
-        bytesOut.set(0)
-        return true
+        return builder.establish() ?: throw IllegalStateException("VPN connection failed")
     }
 
-    private fun awaitProxy(timeoutMs: Long = 10_000L): Boolean {
+    private fun configureIntent(): PendingIntent {
+        return PendingIntent.getActivity(
+            this,
+            0,
+            Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+    }
+
+    private fun awaitProxy(port: Int, timeoutMs: Long = 10_000L): Boolean {
         val deadline = System.currentTimeMillis() + timeoutMs
-        while (System.currentTimeMillis() < deadline) {
-            val ok = try {
+        while (System.currentTimeMillis() < deadline && !stopping.get()) {
+            val ready = try {
                 Socket().use { socket ->
-                    socket.connect(
-                        InetSocketAddress(ByeDpiStrategy.PROXY_HOST, ByeDpiStrategy.PROXY_PORT),
-                        250
-                    )
+                    socket.connect(InetSocketAddress(ByeDpiStrategy.PROXY_HOST, port), 250)
                     socket.soTimeout = 250
                     socket.getOutputStream().write(byteArrayOf(5, 1, 0))
                     val input = socket.getInputStream()
@@ -226,7 +306,7 @@ class NothingVpnService : VpnService() {
             } catch (_: Exception) {
                 false
             }
-            if (ok) return true
+            if (ready) return true
             Thread.sleep(50)
         }
         return false
@@ -239,7 +319,7 @@ class NothingVpnService : VpnService() {
         val upstream = InetAddress.getByName(upstreamDns)
 
         try {
-            while (running.get()) {
+            while (running.get() && !stopping.get()) {
                 val length = withContext(Dispatchers.IO) { input.read(buffer) }
                 if (length <= 0) {
                     delay(10)
@@ -411,65 +491,131 @@ class NothingVpnService : VpnService() {
     }
 
     private fun buildNotification(dnsName: String, connected: Boolean, mode: String): Notification {
-        val openIntent = Intent(this, MainActivity::class.java)
-        val pendingOpen = PendingIntent.getActivity(
-            this, 0, openIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
         val disconnectIntent = Intent(this, NothingVpnService::class.java).apply { action = ACTION_DISCONNECT }
         val pendingDisconnect = PendingIntent.getService(
             this, 1, disconnectIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val label = if (mode == MODE_BYEDPI) "Для YouTube" else "DNS • $dnsName"
+        val label = when (mode) {
+            MODE_TELEGRAM -> "Для Telegram"
+            MODE_YOUTUBE -> "Для YouTube"
+            else -> "DNS • $dnsName"
+        }
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_lock_lock)
             .setContentTitle("Nothing VPN")
-            .setContentText(if (connected) "Protected • $label" else "Disconnected")
-            .setContentIntent(pendingOpen)
+            .setContentText(if (connected) "Защищено • $label" else "Подключение…")
+            .setContentIntent(configureIntent())
             .setOngoing(connected)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .setColor(0xFFD71921.toInt())
 
         if (connected) {
-            builder.addAction(0, "Disconnect", pendingDisconnect)
+            builder.addAction(0, "Отключить", pendingDisconnect)
         }
         return builder.build()
     }
 
-    private fun stopVpn(cleanStateOnly: Boolean = false) {
+    private fun publishStatus() {
+        val isRunning = running.get()
+        val mode = activeMode.get()
+        val dnsName = activeDnsName.get()
+        val error = lastError.get()
+        val since = connectedSince.get()
+        val rx = bytesIn.get()
+        val tx = bytesOut.get()
+        val stamp = System.currentTimeMillis()
+
+        try {
+            getSharedPreferences("vpn_status", Context.MODE_PRIVATE).edit()
+                .putBoolean("running", isRunning)
+                .putString("mode", mode)
+                .putString("dns", dnsName)
+                .putString("error", error)
+                .putLong("since", since)
+                .putLong("bytesIn", rx)
+                .putLong("bytesOut", tx)
+                .putLong("stamp", stamp)
+                .apply()
+        } catch (_: Throwable) {
+        }
+
+        val broadcast = Intent(ACTION_STATUS)
+            .setPackage(packageName)
+            .putExtra("running", isRunning)
+            .putExtra("mode", mode)
+            .putExtra("dns", dnsName)
+            .putExtra("error", error)
+            .putExtra("since", since)
+            .putExtra("bytesIn", rx)
+            .putExtra("bytesOut", tx)
+            .putExtra("stamp", stamp)
+        sendBroadcast(broadcast)
+    }
+
+    private fun stopVpn(error: String? = null) {
+        stopVpnInternal(clearError = error == null, killProcess = true, error = error)
+    }
+
+    private fun stopVpnInternal(clearError: Boolean, killProcess: Boolean, error: String? = null) {
+        if (!stopOnce.compareAndSet(false, true)) return
+        stopping.set(true)
         running.set(false)
+        if (error != null) lastError.set(error)
+        if (clearError) lastError.set(null)
+
         job?.cancel()
         job = null
-        if (byeDpiProxy != null || tunnelThread != null) {
-            try { TProxyService.stopTunnel() } catch (_: Throwable) {}
-            try { byeDpiProxy?.stopProxy() } catch (_: Throwable) {}
+        heartbeatJob?.cancel()
+        heartbeatJob = null
+
+        val useNative = nativeUsed || byeDpiProxy != null || tunnelThread != null
+        try {
+            if (useNative) TProxyService.stopTunnel()
+        } catch (_: Throwable) {
         }
-        try { tunnelThread?.join(2000) } catch (_: Throwable) {}
-        try { proxyThread?.join(2000) } catch (_: Throwable) {}
+        try {
+            byeDpiProxy?.stopProxy()
+        } catch (_: Throwable) {
+        }
+
+        val current = Thread.currentThread()
+        listOfNotNull(tunnelThread, proxyThread).forEach { t ->
+            if (t != current) {
+                try { t.join(1500) } catch (_: Throwable) {}
+            }
+        }
         tunnelThread = null
         proxyThread = null
         byeDpiProxy = null
+        nativeUsed = false
+
         try { vpnInterface?.close() } catch (_: Exception) {}
         vpnInterface = null
         connectedSince.set(0L)
         bytesIn.set(0)
         bytesOut.set(0)
-        if (!cleanStateOnly) {
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
+
+        publishStatus()
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+
+        // Reset native globals (proxy_started, getopt optind) by restarting :native process
+        if (killProcess && useNative) {
+            Process.killProcess(Process.myPid())
         }
     }
 
     override fun onDestroy() {
-        stopVpnAsync()
+        try { unregisterReceiver(pingReceiver) } catch (_: Throwable) {}
+        stopVpnInternal(clearError = false, killProcess = false)
         scope.cancel()
         super.onDestroy()
     }
 
     override fun onRevoke() {
-        stopVpnAsync()
+        Thread({ stopVpn("VPN отключён системой") }, "NothingVPN-Revoke").apply { isDaemon = true; start() }
         super.onRevoke()
     }
 }
