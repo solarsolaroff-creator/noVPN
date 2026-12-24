@@ -274,11 +274,11 @@ class NothingVpnService : VpnService() {
         if (mode != MODE_YOUTUBE && mode != MODE_TELEGRAM) return
         val rx = TrafficStats.getTotalRxBytes()
         val tx = TrafficStats.getTotalTxBytes()
-        if (rx != TrafficStats.UNSUPPORTED && lastTotalRx >= 0 && rx >= lastTotalRx) {
+        if (rx != -1L && lastTotalRx >= 0 && rx >= lastTotalRx) {
             bytesIn.addAndGet(rx - lastTotalRx)
             lastTotalRx = rx
         }
-        if (tx != TrafficStats.UNSUPPORTED && lastTotalTx >= 0 && tx >= lastTotalTx) {
+        if (tx != -1L && lastTotalTx >= 0 && tx >= lastTotalTx) {
             bytesOut.addAndGet(tx - lastTotalTx)
             lastTotalTx = tx
         }
