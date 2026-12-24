@@ -129,6 +129,7 @@ fun VpnScreen(
     var bytesOut by remember { mutableLongStateOf(0L) }
     var activeName by remember { mutableStateOf(NothingVpnService.activeDnsName.get()) }
     var activeMode by remember { mutableStateOf(NothingVpnService.activeMode.get()) }
+    var errorText by remember { mutableStateOf(NothingVpnService.lastError.get()) }
 
     // Poll service state (simple & reliable without binding)
     LaunchedEffect(Unit) {
@@ -136,6 +137,7 @@ fun VpnScreen(
             isRunning = NothingVpnService.running.get()
             activeName = NothingVpnService.activeDnsName.get()
             activeMode = NothingVpnService.activeMode.get()
+            errorText = NothingVpnService.lastError.get()
             bytesIn = NothingVpnService.bytesIn.get()
             bytesOut = NothingVpnService.bytesOut.get()
             val since = NothingVpnService.connectedSince.get()
@@ -166,6 +168,17 @@ fun VpnScreen(
 
         StatusBlock(isRunning = isRunning, accent = accent, activeName = activeName, activeMode = activeMode)
 
+        if (!isRunning && errorText != null) {
+            Spacer(modifier = Modifier.height(12.dp))
+            Text(
+                text = errorText ?: "",
+                color = NothingRed,
+                fontSize = 11.sp,
+                fontFamily = NothingFont,
+                textAlign = TextAlign.Center
+            )
+        }
+
         Spacer(modifier = Modifier.height(28.dp))
 
         PowerButton(
@@ -193,7 +206,9 @@ fun VpnScreen(
 
         Spacer(modifier = Modifier.height(28.dp))
 
-        DnsCard(provider = dns)
+        if (mode != NothingVpnService.MODE_BYEDPI) {
+            DnsCard(provider = dns)
+        }
 
         Spacer(modifier = Modifier.height(28.dp))
 
@@ -292,8 +307,7 @@ private fun StatusBlock(isRunning: Boolean, accent: Color, activeName: String, a
             Spacer(modifier = Modifier.width(10.dp))
             Text(
                 text = if (isRunning) {
-                    val tag = if (activeMode == NothingVpnService.MODE_BYEDPI) "ByeDPI" else "DNS"
-                    "$tag via $activeName"
+                    if (activeMode == NothingVpnService.MODE_BYEDPI) "Для YouTube" else "DNS via $activeName"
                 } else "Tap to connect",
                 color = NothingGray,
                 fontSize = 13.sp,
@@ -511,14 +525,14 @@ private fun ModeSelector(
         ) {
             ModeCard(
                 title = "DNS",
-                subtitle = "только DNS",
+                subtitle = "dns.comss.one",
                 selected = selectedMode == NothingVpnService.MODE_DNS,
                 enabled = enabled,
                 modifier = Modifier.weight(1f),
                 onClick = { onSelect(NothingVpnService.MODE_DNS) }
             )
             ModeCard(
-                title = "BYE DPI",
+                title = "ДЛЯ ЮТУБА",
                 subtitle = "YouTube + сайты",
                 selected = selectedMode == NothingVpnService.MODE_BYEDPI,
                 enabled = enabled,
@@ -648,7 +662,7 @@ private fun InfoNote() {
         }
         Spacer(modifier = Modifier.height(10.dp))
         Text(
-            text = "Режим DNS защищает запросы через dns.comss.one (109.73.193.146). Режим BYE DPI дополнительно обходит DPI для YouTube и зарубежных сайтов (стратегия ByeDPI, локально без удалённого сервера).",
+            text = "Режим DNS защищает запросы через dns.comss.one (109.73.193.146). Режим «Для YouTube» дополнительно обходит блокировки YouTube и зарубежных сайтов локально, без удалённого сервера.",
             color = Color(0xFF8A8A8A),
             fontSize = 12.sp,
             lineHeight = 18.sp,
